@@ -11,6 +11,7 @@
 //  - hkey 为公开资料中的老算法，仅对签到路径计算。
 
 var COOKIE_KEY = 'heybox_cookie';
+var ACCOUNTS_KEY = 'heybox_accounts';
 var HOST = 'https://api.xiaoheihe.cn';
 var UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 HeyBox/1.0';
 
@@ -109,18 +110,35 @@ function signedUrl(path) {
   return HOST + path + '?hkey=' + hkey(path.replace(/\/$/, ''), time) + '&_time=' + time + '&os_type=web&x_client_type=web';
 }
 
-// ---------- 模式一：抓 Cookie ----------
+// ---------- 模式一：抓 Cookie（多账号） ----------
+function loadAccounts() {
+  var accounts = {};
+  try { accounts = JSON.parse($persistentStore.read(ACCOUNTS_KEY) || '{}') || {}; } catch (e) { accounts = {}; }
+  var legacy = $persistentStore.read(COOKIE_KEY);
+  if (legacy) {
+    var lp = (legacy.match(/pkey=([^;]+)/) || [])[1] || '';
+    if (lp && !accounts[lp]) accounts[lp] = legacy;
+  }
+  return accounts;
+}
 function captureCookie() {
   var headers = $request.headers || {};
   var cookie = headers['Cookie'] || headers['cookie'] || '';
   if (cookie && cookie.indexOf('pkey=') !== -1) {
-    var old = $persistentStore.read(COOKIE_KEY);
     var pkey = (cookie.match(/pkey=([^;]+)/) || [])[1] || '';
-    var oldPkey = old ? ((old.match(/pkey=([^;]+)/) || [])[1] || '') : '';
-    if (old !== cookie) $persistentStore.write(cookie, COOKIE_KEY);
-    // 只在首次抓取或账号 pkey 变化时通知，避免每次请求刷屏
-    if (!old || (pkey && oldPkey && pkey !== oldPkey)) {
-      notify('小黑盒签到', old ? 'Cookie 已更新 ✓' : 'Cookie 获取成功 ✓', '每天 8:30 自动签到，也可在 Surge 脚本页手动运行。');
+    if (pkey) {
+      var accounts = loadAccounts();
+      var isNew = !accounts[pkey];
+      if (accounts[pkey] !== cookie) {
+        accounts[pkey] = cookie;
+        $persistentStore.write(JSON.stringify(accounts), ACCOUNTS_KEY);
+        $persistentStore.write(cookie, COOKIE_KEY);
+      }
+      // 只在新账号首次收录时通知，避免刷屏
+      if (isNew) {
+        var n = Object.keys(accounts).length;
+        notify('小黑盒签到', '新账号已收录 ✓（共 ' + n + ' 个）', '每天 8:30 逐个账号自动签到。');
+      }
     }
   }
   done();
@@ -145,40 +163,33 @@ function describeSign(r) {
   return { ok: false, line: '✗ 签到失败：' + (msg || ('status=' + j.status)) };
 }
 
+function signOne(cookie, label) {
+  var lines = [];
+  return get(signedUrl('/task/sign/'), cookie).then(function (r) {
+    var res = describeSign(r);
+    if (res.ok) { lines.push(label + ' ' + res.line); return lines; }
+    return get(signedUrl('/task/sign_v3/sign'), cookie).then(function (r2) {
+      var res2 = describeSign(r2);
+      lines.push(label + ' ' + (res2.ok ? res2.line : res2.line + '（可能风控，建议手动签）'));
+      return lines;
+    });
+  }).catch(function (e) { lines.push(label + ' ✗ 脚本异常：' + e); return lines; });
+}
 function checkin() {
-  var cookie = $persistentStore.read(COOKIE_KEY);
-  if (!cookie) {
+  var accounts = loadAccounts();
+  var keys = Object.keys(accounts);
+  if (!keys.length) {
     notify('小黑盒签到', '✗ 未找到 Cookie', '请先开启模块与 MITM，打开小黑盒 App「我」页面抓取 Cookie 后再试。');
     return done();
   }
-  var lines = [];
-  // 1) 查任务状态（失败不阻断签到）
-  get(signedUrl('/task/list_v2/'), cookie).then(function (r) {
-    if (r.json && (r.json.status === 'ok' || r.json.result)) {
-      try {
-        var tasks = (r.json.result && r.json.result.task_list) || [];
-        var signed = tasks.some(function (t) { return /签到/.test(t.title || '') && t.state === 'finish'; });
-        lines.push(signed ? '○ 任务列表显示今日已签到' : '· 任务列表已获取');
-      } catch (e) { lines.push('· 任务列表已获取'); }
-    } else {
-      lines.push('· 任务列表获取失败（不影响签到尝试）');
-    }
-    // 2) 签到：先老接口，再新版接口
-    return get(signedUrl('/task/sign/'), cookie);
-  }).then(function (r) {
-    var res = describeSign(r);
-    if (res.ok) { lines.push(res.line); finish(lines); return null; }
-    lines.push(res.line + '（老接口），尝试新版接口…');
-    return get(signedUrl('/task/sign_v3/sign'), cookie);
-  }).then(function (r) {
-    if (!r) return;
-    var res = describeSign(r);
-    lines.push(res.ok ? res.line : res.line + '。新版接口可能要求 App 风控 token，建议打开 App 手动签到。');
-    finish(lines);
-  }).catch(function (e) {
-    lines.push('✗ 脚本异常：' + e);
-    finish(lines);
+  var all = [];
+  var chain = Promise.resolve();
+  keys.forEach(function (k, i) {
+    chain = chain.then(function () {
+      return signOne(accounts[k], '账号' + (i + 1)).then(function (lines) { all = all.concat(lines); });
+    });
   });
+  chain.then(function () { finish(all); }).catch(function (e) { all.push('✗ 脚本异常：' + e); finish(all); });
 }
 function finish(lines) {
   notify('小黑盒签到', lines[lines.length - 1], lines.join('\n'));
