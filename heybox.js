@@ -115,8 +115,11 @@ function captureCookie() {
   var cookie = headers['Cookie'] || headers['cookie'] || '';
   if (cookie && cookie.indexOf('pkey=') !== -1) {
     var old = $persistentStore.read(COOKIE_KEY);
-    if (old !== cookie) {
-      $persistentStore.write(cookie, COOKIE_KEY);
+    var pkey = (cookie.match(/pkey=([^;]+)/) || [])[1] || '';
+    var oldPkey = old ? ((old.match(/pkey=([^;]+)/) || [])[1] || '') : '';
+    if (old !== cookie) $persistentStore.write(cookie, COOKIE_KEY);
+    // 只在首次抓取或账号 pkey 变化时通知，避免每次请求刷屏
+    if (!old || (pkey && oldPkey && pkey !== oldPkey)) {
       notify('小黑盒签到', old ? 'Cookie 已更新 ✓' : 'Cookie 获取成功 ✓', '每天 8:30 自动签到，也可在 Surge 脚本页手动运行。');
     }
   }
