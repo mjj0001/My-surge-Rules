@@ -5,7 +5,7 @@
 
 [Script]
 小黑盒抓Cookie = type=http-request,pattern=^https://api\.xiaoheihe\.cn/,requires-body=false,script-path=https://res.96111.de/heybox.js?v=3,script-update-interval=3600
-小黑盒签到 = type=cron,cronexp="30 8 * * *",script-path=https://res.96111.de/heybox.js?v=3,script-update-interval=3600,timeout=30
+小黑盒签到 = type=cron,cronexp="30 8 * * *",script-path=https://res.96111.de/heybox.js?v=4,script-update-interval=3600,timeout=30,wake-system=true
 
 [MITM]
 hostname = %APPEND% api.xiaoheihe.cn
